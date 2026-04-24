@@ -1,0 +1,20 @@
+{
+    "name": "proactions-validate",
+    "version": "1.0.0",
+    "private": true,
+    "description": "ProActions YAML flow validation script — validates AI-Kit configurations against the published JSON Schema.",
+    "scripts": {
+        "validate": "tsx validate-flow.ts"
+    },
+    "dependencies": {
+        "ajv": "^8.17.1",
+        "ajv-formats": "^3.0.1",
+        "yaml": "^2.7.1"
+    },
+    "devDependencies": {
+        "tsx": "^4.19.4"
+    },
+    "engines": {
+        "node": ">=18.0.0"
+    }
+}

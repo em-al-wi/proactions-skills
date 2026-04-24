@@ -1,0 +1,5 @@
+# Dependencies (installed by `npm install`)
+node_modules/
+
+# Cached schema files (auto-downloaded on first validation run)
+.schema-cache/
