@@ -47,19 +47,33 @@
 | `SHOW_RESPONSE` | Modal with HTML/Markdown content |
 
 ### User Interaction — Flow Monitor (Agentic / Advanced)
-| Step | Does |
-|---|---|
-| `MONITOR_TABLE` | Display tabular data in the Flow Monitor panel |
-| `MONITOR_JSON` | Display JSON tree in the Flow Monitor panel |
-| `MONITOR_KEYVALUE` | Display key-value pairs |
-| `MONITOR_METRICS` | Display metrics/KPIs |
-| `MONITOR_STATUS` | Display status messages / progress text |
-| `MONITOR_CHOICE` | Interactive choice — user picks from options |
-| `MONITOR_CONFIRM` | Confirmation dialog in monitor |
-| `MONITOR_INPUT` | Inline text input in monitor |
+| Step | Does | Key properties |
+|---|---|---|
+| `MONITOR_STATUS` | Append a feedback entry to the Flow Monitor. **The `message` is rendered as GFM markdown** (tables, headings, lists, blockquotes, code, inline-HTML allowlist). Use for both one-line status updates *and* long-form rich reports. | `message` (markdown), `type` (`info`/`status`/`warning`/`success`/`error`), `clear` |
+| `MONITOR_METRICS` | Display metrics / KPIs as key→numeric-value pairs. | `data` (object: key→value), `title` |
+| `MONITOR_KEYVALUE` | Display key-value pairs (mixed-type values). | `data` (object), `title` |
+| `MONITOR_TABLE` | Display tabular data. **Columns are auto-derived from the keys of the first object** in `data` — there is no `columns:` config. `data` MUST be an actual array reference at runtime; a string template `"{{ flowContext.x.y }}"` only works when the path is single-segment (see "Resolver fast-path gotcha" in `yaml-patterns.md`). | `data` (array of objects), `title`, `maxRows` |
+| `MONITOR_JSON` | Display a JSON tree (collapsible). | `data` (object/array), `title` |
+| `MONITOR_CONFIRM` | Yes/No confirmation dialog. Sets `flowContext.confirmed`. **Has a `content:` field that supports markdown** for displaying AI-generated text alongside the prompt (e.g. "Approve this rewrite?" + the rewrite itself). | `message`, `content` (markdown, optional), `confirm` (label), `cancel` (label), `confirmType` (`primary`/`success`/`warning`/`danger`), `timeout` |
+| `MONITOR_CHOICE` | User picks one option from a list. | `message`, `options[]`, `customInput` |
+| `MONITOR_INPUT` | Inline text input. | `message`, `placeholder`, `default` |
 
-> **Best practice:** Prefer `MONITOR_*` steps for agentic, multi-step workflows
-> where users need to observe progress and make decisions mid-flow.
+> **Best practice:** Prefer the agentic path — let the LLM drive the
+> monitor via `builtinTools: [addStatusFeedback, addTableFeedback,
+> addMetricsFeedback, addKeyValueFeedback, askConfirmation, ...]` rather
+> than orchestrating each `MONITOR_*` step by hand. See `SKILL.md` Step 2
+> ("Choose Agentic vs Classic Workflow") and the AI Integration guide.
+
+> **There is no `MONITOR_FEEDBACK` step.** If a user asks for one, they
+> mean either: (a) `MONITOR_STATUS` with a markdown `message`, or
+> (b) `MONITOR_CONFIRM` with `content:` for markdown alongside an
+> approve/reject prompt.
+
+> **Markdown rendering caveats** (Flow Monitor output): `<kbd>`, `<mark>`,
+> `<small>`, `<sub>`, `<sup>`, `<ins>`, `<del>` survive DOMPurify but the
+> monitor panel ships no CSS for them — on a dark theme they typically
+> render indistinguishable from surrounding text. Use emoji + **bold**
+> for visual differentiation instead.
 
 ### Control Flow
 | Step | Does |

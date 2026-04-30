@@ -1,0 +1,347 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/partial-action.schema.json",
+  "title": "ProActions Action Schema",
+  "description": "Schema for a single action entry used inside a section",
+  "type": "object",
+  "required": ["title", "flow"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Unique identifier for the action"
+    },
+    "title": {
+      "type": "string",
+      "description": "Display title for the action"
+    },
+    "category": {
+      "type": "string",
+      "description": "Category for sub-grouping actions"
+    },
+    "context": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": ["all", "report", "story", "dwp", "dashboard", "page", "picture", "planner"]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["all", "report", "story", "dwp", "dashboard", "page", "picture", "planner"]
+          }
+        }
+      ],
+      "description": "Document context where this action appears"
+    },
+    "keywords": {
+      "type": "string",
+      "description": "Search keywords for finding this action"
+    },
+    "icon": {
+      "type": "string",
+      "description": "Icon HTML for the action"
+    },
+    "flow": {
+      "type": "array",
+      "description": "List of steps to execute",
+      "items": {
+        "$ref": "https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/partial-step.schema.json"
+      }
+    },
+    "imports": {
+      "oneOf": [
+        {
+          "type": "array",
+          "description": "Reusable block modules imported into this action scope.",
+          "items": {
+            "type": "object",
+            "required": ["from", "as"],
+            "properties": {
+              "from": {
+                "type": "string",
+                "description": "Path to the module file. Supports template resolution."
+              },
+              "as": {
+                "type": "string",
+                "description": "Alias used under imports.<alias> namespace."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "string",
+          "description": "Path to an external imports file using !include directive"
+        }
+      ]
+    },
+    "blocks": {
+      "oneOf": [
+        {
+          "$ref": "https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/partial-blocks.schema.json"
+        },
+        {
+          "type": "string",
+          "description": "Path to an external blocks file using !include directive"
+        }
+      ]
+    },
+    "events": {
+      "type": "array",
+      "description": "Optional event subscriptions that automatically trigger this action.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Event source namespace.",
+            "enum": ["aikit", "system", "custom"]
+          },
+          "name": {
+            "type": "string",
+            "description": "Event name to subscribe to."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable or disable this subscription.",
+            "default": true
+          },
+          "condition": {
+            "type": "string",
+            "description": "Optional condition expression evaluated for each trigger event."
+          },
+          "ifRunning": {
+            "type": "string",
+            "description": "Behavior when trigger fires while action is already running.",
+            "enum": ["skip", "queue", "parallel"],
+            "default": "skip"
+          },
+          "debounceMs": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional debounce window in milliseconds to suppress bursts."
+          },
+          "allowSelfTrigger": {
+            "type": "boolean",
+            "description": "Allow this action to trigger itself from its own emitted events.",
+            "default": false
+          }
+        },
+        "required": ["source", "name"],
+        "additionalProperties": false
+      }
+    },
+    "onError": {
+      "type": "array",
+      "description": "Steps to execute if an error occurs",
+      "items": {
+        "$ref": "https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/partial-step.schema.json"
+      }
+    },
+    "hidden": {
+      "type": "boolean",
+      "description": "Whether this action is hidden from UI"
+    },
+    "isAvailable": {
+      "type": "string",
+      "description": "Condition for when action is available"
+    },
+    "panelContext": {
+      "type": "array",
+      "description": "Context specifications for panel display",
+      "items": {
+        "type": "object",
+        "properties": {
+          "forXPath": {
+            "type": "string",
+            "description": "XPath for context matching"
+          },
+          "forTextSelection": {
+            "type": "boolean",
+            "description": "Applies to text selections"
+          },
+          "forElement": {
+            "type": "string",
+            "description": "Element type for matching"
+          }
+        }
+      }
+    },
+    "swing": {
+      "type": "object",
+      "description": "Swing Web Client native integrations (v1.1.0+)",
+      "properties": {
+        "inlineMenu": {
+          "type": "object",
+          "description": "Add button to inline text editor toolbar (appears when selecting text)",
+          "properties": {
+            "enable": {
+              "type": "boolean",
+              "description": "Enable this integration"
+            },
+            "label": {
+              "type": "string",
+              "description": "Button label text (defaults to action title)"
+            },
+            "icon": {
+              "type": "string",
+              "description": "FontAwesome icon class (e.g., 'fa fa-magic')"
+            },
+            "allowReadOnly": {
+              "type": "boolean",
+              "description": "Allow button to be active in read-only mode",
+              "default": false
+            },
+            "isEnabled": {
+              "type": "string",
+              "description": "Nunjucks expression for button enablement (e.g., '{{ client.isTextSelected() }}')"
+            },
+            "isActive": {
+              "type": "string",
+              "description": "Nunjucks expression for button visibility"
+            },
+            "showIn": {
+              "type": "object",
+              "description": "Optional source-level visibility gates evaluated before isActive.",
+              "properties": {
+                "inlinetoolbar": {
+                  "type": "boolean",
+                  "description": "Show action when triggered from inline text selection toolbar"
+                },
+                "slashmenu": {
+                  "type": "boolean",
+                  "description": "Show action when triggered from contextual slash menu"
+                },
+                "blockmenu": {
+                  "type": "boolean",
+                  "description": "Show action when triggered from contextual block menu"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["enable"]
+        },
+        "objectAction": {
+          "type": "object",
+          "description": "Add action to object three-dots menu (search results, preview pane, explorer)",
+          "properties": {
+            "enable": {
+              "type": "boolean",
+              "description": "Enable this integration"
+            }
+          },
+          "required": ["enable"]
+        },
+        "contextMenu": {
+          "type": "object",
+          "description": "Add item to right-click context menus (Explorer and other contexts)",
+          "properties": {
+            "enable": {
+              "type": "boolean",
+              "description": "Enable this integration"
+            }
+          },
+          "required": ["enable"]
+        },
+        "onBlockDrop": {
+          "type": "object",
+          "description": "Trigger action when a block element is dropped in the editor (e.g., drag and drop between stories)",
+          "properties": {
+            "enable": {
+              "type": "boolean",
+              "description": "Enable this integration"
+            },
+            "runWhen": {
+              "type": "object",
+              "description": "Simple conditions that must match for the action to run. All conditions must be true.",
+              "properties": {
+                "isCrossStory": {
+                  "type": "boolean",
+                  "description": "Only run when block is dropped between different stories"
+                },
+                "fromOldVersion": {
+                  "type": "boolean",
+                  "description": "Only run when content is being restored from a previous version"
+                },
+                "betweenChannelCopy": {
+                  "type": "boolean",
+                  "description": "Only run when block is copied between different channels"
+                },
+                "isSameContainer": {
+                  "type": "boolean",
+                  "description": "Only run when block is moved within the same container"
+                },
+                "blockType": {
+                  "type": "string",
+                  "description": "Only run for specific block types (e.g., 'image', 'video')"
+                }
+              },
+              "additionalProperties": {
+                "oneOf": [
+                  { "type": "boolean" },
+                  { "type": "string" }
+                ]
+              }
+            },
+            "when": {
+              "type": "string",
+              "description": "Custom JavaScript expression for complex conditions. Has access to 'options' (block drop info) and 'ctx' (editor context). Must return true for the action to run.",
+              "examples": [
+                "options.sourceLanguage !== options.targetLanguage",
+                "options.blockType === 'image' && options.textContent.length > 100"
+              ]
+            }
+          },
+          "required": ["enable"]
+        }
+      }
+    },
+    "monitor": {
+      "type": "object",
+      "description": "Monitor configuration override for this action",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable monitor for this action"
+        },
+        "showProgress": {
+          "type": "boolean",
+          "description": "Show progress bar"
+        },
+        "showStepNames": {
+          "type": "boolean",
+          "description": "Show current step name"
+        },
+        "showElapsedTime": {
+          "type": "boolean",
+          "description": "Show elapsed time"
+        },
+        "enableCancellation": {
+          "type": "boolean",
+          "description": "Allow cancelling this flow"
+        },
+        "confirmCancellation": {
+          "type": "boolean",
+          "description": "Confirm before cancelling"
+        },
+        "renderMarkdown": {
+          "type": "boolean",
+          "description": "Render markdown in feedback messages"
+        },
+        "defaultWidth": {
+          "type": "number",
+          "minimum": 200,
+          "description": "Override default width of the monitor in pixels for this action"
+        },
+        "defaultHeight": {
+          "type": "number",
+          "minimum": 100,
+          "description": "Override default height of the monitor in pixels for this action"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

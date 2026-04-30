@@ -59,11 +59,30 @@ import * as yaml from 'yaml';
 // Constants
 // ──────────────────────────────────────────────
 
-/** Published schema base URL on GitHub */
+/** Published schema base URL on GitHub (used as last-resort fallback / for `--refresh`) */
 const REMOTE_SCHEMA_BASE = 'https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema';
 
-/** Local cache directory for downloaded schemas (avoids repeated network calls) */
+/**
+ * Bundled-schemas directory shipped inside the published skill. Populated
+ * at skill-publish time by `publish-skills.sh` from the canonical
+ * `em-al-wi/proactions-schema` repository, with a `.bundle-manifest.json`
+ * recording the source ref + sha. Empty in the source tree (gitignored).
+ */
+const BUNDLED_SCHEMA_DIR = path.resolve(__dirname, '..', 'references', 'schemas');
+
+/** Legacy on-disk cache dir for runs that fell back to the network */
 const SCHEMA_CACHE_DIR = path.resolve(__dirname, '.schema-cache');
+
+/** Days after which a bundle is considered stale (advisory hint only) */
+const BUNDLE_STALE_DAYS = 90;
+
+interface BundleManifest {
+  source: string;
+  ref: string;
+  sha: string;
+  bundledAt: string;
+  skillVersion?: string;
+}
 
 /** All known schema filenames and the detection heuristics that select them */
 const SCHEMA_MAP: Record<string, string> = {
@@ -85,18 +104,48 @@ const SCHEMA_MAP: Record<string, string> = {
 // ──────────────────────────────────────────────
 
 /**
- * Load a schema file, using a local cache when available to avoid
- * repeated network requests. If not cached, fetch from GitHub and
- * store in `.schema-cache/` next to this script.
+ * Read the bundle manifest, if a bundle is present.
  */
-async function loadSchemaContent(schemaFileName: string): Promise<string> {
-  // Try the local cache first (previous downloads)
-  const cachedPath = path.join(SCHEMA_CACHE_DIR, schemaFileName);
-  if (fs.existsSync(cachedPath)) {
-    return fs.readFileSync(cachedPath, 'utf8');
+function readBundleManifest(): BundleManifest | null {
+  const manifestPath = path.join(BUNDLED_SCHEMA_DIR, '.bundle-manifest.json');
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as BundleManifest;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Load a schema file. Resolution order:
+ *
+ *   1. `--refresh` was passed → skip caches, re-fetch from network.
+ *   2. Bundled schema in `references/schemas/<name>` (preferred — shipped with
+ *      the published skill; matches the schema version users have deployed).
+ *   3. Legacy on-disk cache `.schema-cache/<name>` (populated by previous
+ *      network fetches; preserved for backward compatibility).
+ *   4. Network fetch from the canonical proactions-schema GitHub URL.
+ *
+ * Network fetches are written to `.schema-cache/` so subsequent runs can
+ * skip the network even when the published skill has no bundle (e.g. when
+ * running the validator from the source tree of this repo).
+ */
+async function loadSchemaContent(schemaFileName: string, refresh: boolean): Promise<string> {
+  // 1. & 2. — bundled schema
+  if (!refresh) {
+    const bundledPath = path.join(BUNDLED_SCHEMA_DIR, schemaFileName);
+    if (fs.existsSync(bundledPath)) {
+      return fs.readFileSync(bundledPath, 'utf8');
+    }
+
+    // 3. legacy cache
+    const cachedPath = path.join(SCHEMA_CACHE_DIR, schemaFileName);
+    if (fs.existsSync(cachedPath)) {
+      return fs.readFileSync(cachedPath, 'utf8');
+    }
   }
 
-  // Fetch from the published GitHub repository
+  // 4. network
   const url = `${REMOTE_SCHEMA_BASE}/${schemaFileName}`;
   console.log(`  ⬇  Fetching schema: ${url}`);
   const res = await fetch(url);
@@ -105,12 +154,12 @@ async function loadSchemaContent(schemaFileName: string): Promise<string> {
   }
   const content = await res.text();
 
-  // Cache locally for subsequent runs
+  // Cache to the legacy cache dir (never overwrite the published bundle)
   try {
     if (!fs.existsSync(SCHEMA_CACHE_DIR)) {
       fs.mkdirSync(SCHEMA_CACHE_DIR, { recursive: true });
     }
-    fs.writeFileSync(cachedPath, content, 'utf8');
+    fs.writeFileSync(path.join(SCHEMA_CACHE_DIR, schemaFileName), content, 'utf8');
   } catch {
     // Non-critical: caching failure shouldn't block validation
   }
@@ -121,13 +170,28 @@ async function loadSchemaContent(schemaFileName: string): Promise<string> {
 /**
  * Load all known schemas into the Ajv instance so that $ref
  * cross-references between partial schemas resolve correctly.
+ *
+ * Cross-refs in the published schemas use absolute URLs (e.g.
+ * partial-blocks references partial-step by its raw.githubusercontent
+ * URL). Some upstream schemas ship with a matching `$id`, others omit
+ * it. We must therefore:
+ *
+ *   1. Force every schema's `$id` to its canonical remote URL before
+ *      registering, so URL-based `$ref`s always resolve regardless of
+ *      whether the upstream file declared an `$id`.
+ *   2. Pass the filename as an extra alias key so `ajv.getSchema(fileName)`
+ *      in main() still finds the compiled validator.
+ *
+ * This was previously buggy: `schema.$id ??= fileName` only set an `$id`
+ * when missing, leaving schemas in two inconsistent shapes (URL vs
+ * filename) and breaking every cross-ref resolution.
  */
-async function loadAllSchemas(ajv: Ajv): Promise<void> {
+async function loadAllSchemas(ajv: Ajv, refresh: boolean): Promise<void> {
   for (const fileName of Object.keys(SCHEMA_MAP)) {
     try {
-      const content = await loadSchemaContent(fileName);
+      const content = await loadSchemaContent(fileName, refresh);
       const schema = JSON.parse(content);
-      schema.$id ??= fileName;
+      schema.$id = `${REMOTE_SCHEMA_BASE}/${fileName}`;
       ajv.addSchema(schema, fileName);
     } catch {
       // Non-critical: some sub-schemas may not exist in older versions
@@ -343,24 +407,43 @@ async function main(): Promise<void> {
   let inputFile: string | undefined;
   let forceSchema: string | undefined;
   let strict = false;
+  let refresh = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--schema' && args[i + 1]) {
       forceSchema = args[++i];
     } else if (args[i] === '--strict') {
       strict = true;
+    } else if (args[i] === '--refresh') {
+      refresh = true;
     } else if (!args[i].startsWith('--')) {
       inputFile = args[i];
     }
   }
 
   if (!inputFile) {
-    console.error('Usage: npx tsx validate-flow.ts <file.yaml> [--strict] [--schema <name>]');
+    console.error('Usage: npx tsx validate-flow.ts <file.yaml> [--strict] [--refresh] [--schema <name>]');
     console.error('');
     console.error('Options:');
     console.error('  --strict         Treat best-practice warnings as errors');
+    console.error('  --refresh        Bypass bundled & cached schemas; re-fetch from GitHub');
     console.error('  --schema <name>  Force a specific schema (e.g. "partial-section.schema.json")');
     process.exit(1);
+  }
+
+  // Report bundle status (advisory) before any schema work
+  const manifest = readBundleManifest();
+  if (manifest) {
+    const ageMs = Date.now() - new Date(manifest.bundledAt).getTime();
+    const ageDays = Math.floor(ageMs / (1000 * 60 * 60 * 24));
+    const stale = ageDays > BUNDLE_STALE_DAYS;
+    console.log(
+      `  📦 Schema bundle: ${manifest.sha.slice(0, 7)} (${ageDays}d old)${stale ? ' ⚠️  consider --refresh' : ''}`,
+    );
+  } else if (refresh) {
+    console.log('  📦 Schema bundle: (none) — --refresh requested, fetching live');
+  } else {
+    console.log('  📦 Schema bundle: (none) — falling back to network/cache');
   }
 
   // Resolve the input file path (relative to cwd)
@@ -408,7 +491,7 @@ async function main(): Promise<void> {
   addFormats(ajv);
 
   try {
-    await loadAllSchemas(ajv);
+    await loadAllSchemas(ajv, refresh);
   } catch (err) {
     console.error(`❌ Failed to load schemas: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

@@ -54,6 +54,32 @@ actions:
         xpath: '/doc/story/grouphead/headline/p'
 ```
 
+## Minimal Action-Only File (preferred when the user asks for a single action)
+
+When the user requests "an action" or "a flow" rather than "a section" or
+"a config", produce a `*.ai-kit.action.yaml` file validated against
+`partial-action.schema.json`. No `section:` / `AI_KIT:` wrapper — just
+the action body. The user can drop it into any section or include it
+from their main config.
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/partial-action.schema.json
+title: Generate Headline
+id: proactions.headlines.generate
+context: story
+description: Suggest a headline for the current article.
+flow:
+  - step: HUB_COMPLETION
+    instruction: 'Suggest a headline for: {textContent}'
+  - step: REPLACE_TEXT
+    at: XPATH
+    xpath: '/doc/story/grouphead/headline/p'
+onError:
+  - step: SHOW_NOTIFICATION
+    notificationType: error
+    message: 'Headline generation failed: {{ flowContext.error }}'
+```
+
 ## Common Action Patterns
 
 ### Pattern: Generate → Replace
@@ -128,13 +154,17 @@ actions:
       message: 'Weather: {{ flowContext.temperature }}°C, {{ flowContext.description }}'
 ```
 
-### Pattern: Agentic Workflow with Monitor
+### Pattern: Classic linear-flow with structured monitor output
+
+A deterministic pipeline where the YAML decides what each step does.
+Use this for single-shot transforms, event-driven automations, or when
+the flow is genuinely linear.
 
 ```yaml
 - title: Content Analysis
   flow:
     - step: MONITOR_STATUS
-      message: 'Analyzing article...'
+      message: 'Analyzing article…'
     - step: HUB_COMPLETION
       instruction: 'Analyze this article for quality metrics. Return JSON with keys: readability, seo_score, word_count, suggestions. Article: {textContent}'
       response_format: json_object
@@ -154,6 +184,90 @@ actions:
         - step: MONITOR_STATUS
           message: 'Article improved!'
 ```
+
+### Pattern: Agentic workflow (preferred when the LLM should drive)
+
+Single `HUB_COMPLETION` step; the model uses `builtinTools` to emit
+monitor feedback, ask the user mid-flow, and decide what to do next.
+YAML stays compact; behaviour adapts to the actual content. See the
+ai-kit AI Integration guide (`docs/documentation/docs/guides/configuration/ai-integration.md`)
+for the full tool catalogue.
+
+```yaml
+- title: Content Analysis
+  flow:
+    - step: HUB_COMPLETION
+      behavior: |
+        You are a content-quality reviewer. Use the supplied tools:
+          - addStatusFeedback to narrate progress
+          - addMetricsFeedback to display the scorecard
+          - addKeyValueFeedback for the verdict
+          - askConfirmation to ask the user before applying fixes
+        Render the final summary as a markdown report via
+        addStatusFeedback (type: success).
+      instruction: 'Review and improve: {textContent}'
+      builtinTools:
+        - addStatusFeedback
+        - addMetricsFeedback
+        - addKeyValueFeedback
+        - askConfirmation
+      toolErrorBehavior: once
+      maxToolIterations: 8
+```
+
+### Pattern: LLM-rendered markdown report
+
+When you already have a structured-JSON `HUB_COMPLETION` (classic
+pipeline), have the LLM also produce a `markdownReport: <string>` field
+in the JSON, then pipe it straight to `MONITOR_STATUS`. Avoids
+hand-rolled Nunjucks templates and lets the report adapt to the actual
+findings (empty groups collapse, ordering enforced).
+
+```yaml
+- step: HUB_COMPLETION
+  response_format: json_object
+  behavior: |
+    Return JSON: { metrics, findings, markdownReport }.
+    markdownReport must be a self-contained GFM document.
+    Inline-HTML <kbd>/<mark> are stripped of styling — use emoji + bold instead.
+  instruction: 'Review: {textContent}'
+
+- step: MONITOR_METRICS
+  data: '{{ flowContext.object.metrics }}'
+
+- step: MONITOR_STATUS
+  type: success
+  message: '{{ flowContext.object.markdownReport }}'
+```
+
+### Workaround: SET-alias for resolver fast-path
+
+The variable resolver returns the **actual array/object reference** only
+for single-segment paths (`{{ flowContext.X }}`). Dotted paths
+(`{{ flowContext.X.Y }}`) get string-rendered by Nunjucks. Steps that
+require a real reference (notably `MONITOR_TABLE.data`) then fail at
+runtime with "must be an array of objects".
+
+If/when the resolver is extended to fast-path dotted paths this
+workaround becomes unnecessary — the file `chief-editor-resolver-bug.md`
+in the ai-kit repo `.agents/` folder describes the proposed fix.
+
+```yaml
+# ❌ FAILS at runtime — array gets stringified
+- step: MONITOR_TABLE
+  data: '{{ flowContext.object.findings }}'
+
+# ✅ WORKS — alias to a single-segment path via SET + expression
+- step: SET
+  name: findings
+  expression: 'flowContext.object.findings'   # JS expression preserves the reference
+- step: MONITOR_TABLE
+  data: '{{ flowContext.findings }}'
+```
+
+The new-syntax form `SET findings: "{{ flowContext.object.findings }}"`
+does **not** work — it goes through the same resolver and stringifies
+again. You must use legacy syntax with `name:` + `expression:`.
 
 ### Pattern: Event-Driven Action (Auto-Trigger)
 

@@ -58,10 +58,55 @@ Before writing YAML, determine:
 1. **What does the action do?** (e.g., "generate headlines", "translate selection", "classify content")
 2. **What is the target context?** — `story`, `image`, `gallery`, `dwp`, `report`, `layout`, or `*` (all)
 3. **How is it triggered?** — See trigger selection guide below
-4. **Does it need user interaction?** — Simple (PROMPT/USER*SELECT) or agentic (MONITOR*\* steps)?
+4. **Does it need user interaction?** — Simple (PROMPT/USER_SELECT) or agentic (`MONITOR_*` + `builtinTools`)?
 5. **What is the output target?** — Editor replace, metadata field, notification, or external service?
 
-### 2. Select Trigger Integration
+### 2. Choose Agentic vs Classic Workflow
+
+This is the most important up-front choice. Always offer the user the agentic
+path first — it produces better UX, simpler YAML, and fewer brittle failure
+modes than a hand-orchestrated step pipeline.
+
+| Style | When to choose | How it looks |
+|---|---|---|
+| **Agentic** _(prefer)_ | The flow involves analysis + presentation, multiple decisions, or adaptive output. The LLM picks the actions. | Single `HUB_COMPLETION` step with `tools` / `builtinTools` (e.g. `addStatusFeedback`, `addTableFeedback`, `addMetricsFeedback`, `askConfirmation`, MCP tools). The model itself emits monitor feedback and asks the user mid-flow. |
+| **Classic** | Deterministic pipelines (validate → call API → write back), event-triggered automations, single-shot transforms. | Linear step-by-step YAML: `GET_*` → `HUB_COMPLETION` (with `response_format`) → `MONITOR_*` / `REPLACE_TEXT` / `SET_METADATA`. |
+
+**Rule of thumb:** if the answer to "would this benefit from the LLM choosing
+which tool to call next?" is yes, go agentic. If the YAML is already a tight
+linear pipeline, classic is fine.
+
+For full agentic-pattern details — `tools` schemas, `builtinTools` aliases,
+`autoDiscoverTools`, FeedbackTools, UserInteractionTools, MCP servers, tool
+guidance, error behaviour — read **`docs/documentation/docs/guides/configuration/ai-integration.md`**
+in the ai-kit repository (sections "Tool Calling", "Model Context Protocol",
+"User Interaction Tools", "Tool Guardrails"). When working outside the
+ai-kit repo, the same content lives at
+`https://github.com/em-al-wi/proactions-docs-md/blob/main/guides/configuration/ai-integration.md`.
+
+A minimal agentic skeleton:
+
+```yaml
+- step: HUB_COMPLETION
+  behavior: |
+    You are <role>. Use the supplied tools to gather data,
+    show progress (addStatusFeedback), display structured results
+    (addTableFeedback / addMetricsFeedback / addKeyValueFeedback),
+    and ask the user when you need a decision (askConfirmation,
+    askSingleChoice). Render long-form summaries as markdown via
+    addStatusFeedback.
+  instruction: '<concrete task>: {textContent}'
+  builtinTools:
+    - addStatusFeedback
+    - addTableFeedback
+    - addMetricsFeedback
+    - addKeyValueFeedback
+    - askConfirmation
+  toolErrorBehavior: once
+  maxToolIterations: 8
+```
+
+### 3. Select Trigger Integration
 
 | User Intent                          | Trigger Type                        | Configuration                           |
 | ------------------------------------ | ----------------------------------- | --------------------------------------- |
@@ -75,15 +120,23 @@ Before writing YAML, determine:
 | Automatic on event                   | **Event-Driven**                    | `events` array on action                |
 | Invoked by another flow              | **Programmatic**                    | `hidden: true` + `CALL_FLOW`            |
 
-### 3. Choose the File Structure
+### 4. Choose the File Structure
 
-| Scenario                                     | File Type                | Schema                             |
-| -------------------------------------------- | ------------------------ | ---------------------------------- |
-| Single self-contained config                 | `*.ai-kit.yaml`          | `ai-kit.schema.json`               |
-| Standalone section (imported via `!include`) | `*.ai-kit.section.yaml`  | `partial-section.schema.json`      |
-| Shared library / reusable blocks             | `*.ai-kit.module.yaml`   | `partial-blocks.schema.json`       |
-| Service definitions                          | `*.ai-kit.services.yaml` | `partial-services.schema.json`     |
-| Menu definitions                             | `*.ai-kit.menu.yaml`     | `partial-floatingMenu.schema.json` |
+Match the file type (and therefore the partial schema) to the **scope of
+what the user actually asked for**. Do not over-bundle.
+
+| User asks for… | File type | Schema | Notes |
+|---|---|---|---|
+| _"build me an action"_, _"a flow that …"_ | `*.ai-kit.action.yaml` | `partial-action.schema.json` | **Default for single actions.** Just `title:` + `flow:` + optional `onError:`. No section/AI_KIT wrapper. |
+| _"a section with these N actions"_ | `*.ai-kit.section.yaml` | `partial-section.schema.json` | Only when bundling multiple actions that share `context:` / `imports:`. |
+| _"the whole config"_, _"a deployable config"_ | `*.ai-kit.yaml` | `ai-kit.schema.json` | Reach for this only when the user explicitly wants a complete `AI_KIT:` config including `SERVICES:`. |
+| Reusable blocks shared across sections | `*.ai-kit.module.yaml` | `partial-blocks.schema.json` | Imported via `imports:` in sections. |
+| Service endpoints | `*.ai-kit.services.yaml` | `partial-services.schema.json` | Always Hub — never embed API keys. |
+| Slash / one-click / text menu definitions | `*.ai-kit.menu.yaml` | `partial-floatingMenu.schema.json` | Referenced by `flowRef:` from the menu config. |
+
+**Anti-pattern:** wrapping a single requested action in a full
+`AI_KIT: SECTIONS: …` config when the user only wanted the action body —
+adds noise and pulls in service config the user may not even own.
 
 **Always add the schema comment** on line 1 for IDE validation:
 
@@ -91,7 +144,7 @@ Before writing YAML, determine:
 # yaml-language-server: $schema=https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/<schema-file>
 ```
 
-### 4. Build the Flow
+### 5. Build the Flow
 
 Follow this general structure:
 
@@ -116,28 +169,51 @@ Follow this general structure:
 3. Use **CALL_FLOW** to invoke reusable block flows
 4. Use **SCRIPTING** only as a last resort
 
-### 5. Validate
+### 6. Validate
 
-Validate your YAML against the ProActions JSON Schema using the bundled validation script:
+Two complementary mechanisms — pick what fits the situation:
 
-```bash
-npx tsx validate-flow.ts <your-file.yaml>
-```
+1. **IDE schema header (default — zero setup, zero approvals).**
+   Always add the appropriate `# yaml-language-server: $schema=…` header
+   on line 1. VS Code's YAML extension validates in real time as the user
+   types — this catches the vast majority of structural mistakes without
+   any tooling.
 
-> **Setup (one-time):** The validation script requires Node.js v18+ and a few npm packages.
-> Run `npm install` in the `scripts/` directory (which contains a `package.json`), or install
-> manually: `npm install ajv ajv-formats yaml tsx`.
->
-> Schemas are automatically fetched from the [published GitHub repository](https://github.com/em-al-wi/proactions-schema)
-> and cached locally in `.schema-cache/` for offline use.
+   ```yaml
+   # yaml-language-server: $schema=https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/partial-action.schema.json
+   ```
 
-The script auto-detects the correct schema and reports both validation errors and best-practice warnings.
+2. **CLI script (opt-in — for CI, automated checks, or when you need a
+   programmatic green/red signal).** The bundled `scripts/validate-flow.ts`
+   validates against the published JSON Schema with Ajv:
 
-**Tip:** If Node.js is not available, add the schema header on line 1 of your YAML file for real-time IDE validation — no script required:
+   ```bash
+   npx tsx validate-flow.ts <your-file.yaml>           # uses bundled schemas
+   npx tsx validate-flow.ts --refresh <file.yaml>      # bypass bundle, re-fetch
+   npx tsx validate-flow.ts --strict <file.yaml>       # warnings → errors
+   npx tsx validate-flow.ts --schema <name> <file.yaml>
+   ```
 
-```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/em-al-wi/proactions-schema/main/schema/ai-kit.schema.json
-```
+   First run requires `npm install` in `scripts/` (Ajv + yaml + tsx).
+   **In the published skill** (installed via `npx skills add em-al-wi/proactions-skills`),
+   schemas are bundled in `references/schemas/` at publish time — no network
+   fetch is needed. The validator prints the bundle's git sha and age on
+   each run; if the bundle is more than 90 days old it prints a hint to
+   use `--refresh`.
+
+   **In the source tree of this repo** the bundle is gitignored (see the
+   maintainer note about why), so the validator falls back to a one-off
+   network fetch from `em-al-wi/proactions-schema/main` and caches it in
+   `.schema-cache/` for subsequent runs. Be transparent about the install
+   and fetch prompts when running this against a user's project.
+
+**Be aware: the published schema is strict where the runtime is permissive.**
+Several step `data` properties (e.g. `MONITOR_TABLE.data` is typed `array`)
+will fail schema validation when populated with a `"{{ flowContext.x }}"`
+string template, even though the resolver returns a real array at runtime.
+That's a schema-side gap, not a YAML bug. When the validator complains
+about a string template that resolves to a non-string, the IDE-header
+validation is also wrong — but the YAML is still correct.
 
 ## Best Practices
 
@@ -245,24 +321,75 @@ SCRIPTING is appropriate when you need: complex JSON transformations, DOM manipu
 - **Object action** → for document-level operations (e.g., "generate all metadata")
 - **Event-driven** → for automatic actions (e.g., "auto-tag on save")
 
-### Prefer MONITOR\_\* for Agentic Workflows
+### Prefer MONITOR_* over Modal Output
 
-When building multi-step workflows where the user needs visibility into progress or must make decisions mid-flow, use the Flow Monitor steps:
+For any rich textual or structured output, use Flow Monitor steps —
+**not** `SHOW_RESPONSE`. The monitor renders inline in the agentic UI;
+`SHOW_RESPONSE` is a blocking modal that breaks the flow.
+
+`MONITOR_STATUS.message` is rendered as **GFM markdown by default**
+(parsed via `marked` then DOMPurify-sanitised) — so it is the canonical
+step for both one-line progress updates _and_ long-form final reports.
+Use it for the report, not `SHOW_RESPONSE`.
 
 ```yaml
 - step: MONITOR_STATUS
-  message: 'Analyzing content...'
+  message: 'Analyzing content…'        # one-liner
 - step: HUB_COMPLETION
   instruction: '...'
-- step: MONITOR_KEYVALUE
-  title: 'Results'
+- step: MONITOR_METRICS
+  title: 'Quality Scores'
   data:
-    Score: '{{ flowContext.object.score }}'
-- step: MONITOR_CONFIRM
-  message: 'Apply changes?'
+    readability: '{{ flowContext.object.readability }}'
+- step: MONITOR_STATUS
+  type: success
+  message: |-
+    # Final Report
+    {{ flowContext.object.markdownReport }}     # full GFM, tables, lists, etc.
 ```
 
-This gives users a rich, interactive experience instead of modal popups.
+For the **richest** experience, drive the whole interaction agentically —
+let the model invoke `addStatusFeedback`, `addTableFeedback`,
+`addMetricsFeedback`, `addKeyValueFeedback`, `askConfirmation`, etc. as
+`builtinTools` (see Step 2 above and the AI Integration guide).
+
+### Markdown rendering notes for Flow Monitor output
+
+The monitor pipeline (`marked` + `DOMPurify`, see
+`src/aikit/execution/components/monitor-templates.ts`) supports full GFM
+including tables, lists, code blocks, blockquotes, and headings.
+
+Inline-HTML tags `<kbd>`, `<mark>`, `<small>`, `<sub>`, `<sup>`, `<ins>`,
+`<del>` survive DOMPurify, but the monitor panel **does not ship CSS for
+most of them** — on a dark theme they typically render indistinguishable
+from surrounding text. **Use emoji + bold for visual differentiation
+instead** of relying on those tags:
+
+```markdown
+🚫 **BLOCKER** &nbsp;·&nbsp; ⚖️ Press Law — quote attribution missing.
+```
+
+### Don't preset model options
+
+Do **not** add `temperature`, `top_p`, `max_tokens`, or other sampling
+options under `options:` unless the user explicitly asks for them. Many
+models (e.g. `gpt-5` series, `o1`, `o3`) reject unsupported sampling
+parameters and the entire completion fails.
+
+```yaml
+# ❌ AVOID — silently breaks on models that don't accept temperature
+- step: HUB_COMPLETION
+  instruction: '...'
+  options:
+    temperature: 0.2
+
+# ✅ DO — leave the Hub default; suggest in chat that the user can
+#       add `options: { temperature: 0.2 }` if their model supports it
+- step: HUB_COMPLETION
+  instruction: '...'
+```
+
+Same rule for `model:` — leave it unset unless the user names a model.
 
 ### Modularize Long Configurations
 
