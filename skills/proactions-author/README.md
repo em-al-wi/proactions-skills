@@ -48,9 +48,15 @@ The skill includes a standalone YAML validation script. To use it:
    Options:
 
    - `--strict` — treat best-practice warnings as errors
+   - `--refresh` — bypass bundled & cached schemas; re-fetch from GitHub
    - `--schema <name>` — force a specific schema (e.g. `partial-section.schema.json`)
 
-   Schemas are automatically fetched from the [published GitHub repository](https://github.com/em-al-wi/proactions-schema) and cached locally.
+   The published skill ships a frozen schema bundle in `references/schemas/`
+   for offline use. When no bundle is available (e.g. the source tree of
+   this repo, where the bundle is gitignored), the validator falls back
+   to a network fetch from
+   [em-al-wi/proactions-schema](https://github.com/em-al-wi/proactions-schema)
+   and caches it under `scripts/.schema-cache/` for subsequent runs.
 
 > **No Node.js?** Add the schema header on line 1 of your YAML file for real-time IDE validation:
 >

@@ -59,7 +59,7 @@
 | `MONITOR_INPUT` | Inline text input. | `message`, `placeholder`, `default` |
 
 > **Best practice:** Prefer the agentic path — let the LLM drive the
-> monitor via `builtinTools: [addStatusFeedback, addTableFeedback,
+> monitor via `builtinTools: [addFeedback, addTableFeedback,
 > addMetricsFeedback, addKeyValueFeedback, askConfirmation, ...]` rather
 > than orchestrating each `MONITOR_*` step by hand. See `SKILL.md` Step 2
 > ("Choose Agentic vs Classic Workflow") and the AI Integration guide.

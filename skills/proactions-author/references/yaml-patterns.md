@@ -199,15 +199,15 @@ for the full tool catalogue.
     - step: HUB_COMPLETION
       behavior: |
         You are a content-quality reviewer. Use the supplied tools:
-          - addStatusFeedback to narrate progress
+          - addFeedback to narrate progress
           - addMetricsFeedback to display the scorecard
           - addKeyValueFeedback for the verdict
           - askConfirmation to ask the user before applying fixes
         Render the final summary as a markdown report via
-        addStatusFeedback (type: success).
+        addFeedback (type: success).
       instruction: 'Review and improve: {textContent}'
       builtinTools:
-        - addStatusFeedback
+        - addFeedback
         - addMetricsFeedback
         - addKeyValueFeedback
         - askConfirmation
@@ -240,35 +240,6 @@ findings (empty groups collapse, ordering enforced).
   message: '{{ flowContext.object.markdownReport }}'
 ```
 
-### Workaround: SET-alias for resolver fast-path
-
-The variable resolver returns the **actual array/object reference** only
-for single-segment paths (`{{ flowContext.X }}`). Dotted paths
-(`{{ flowContext.X.Y }}`) get string-rendered by Nunjucks. Steps that
-require a real reference (notably `MONITOR_TABLE.data`) then fail at
-runtime with "must be an array of objects".
-
-If/when the resolver is extended to fast-path dotted paths this
-workaround becomes unnecessary — the file `chief-editor-resolver-bug.md`
-in the ai-kit repo `.agents/` folder describes the proposed fix.
-
-```yaml
-# ❌ FAILS at runtime — array gets stringified
-- step: MONITOR_TABLE
-  data: '{{ flowContext.object.findings }}'
-
-# ✅ WORKS — alias to a single-segment path via SET + expression
-- step: SET
-  name: findings
-  expression: 'flowContext.object.findings'   # JS expression preserves the reference
-- step: MONITOR_TABLE
-  data: '{{ flowContext.findings }}'
-```
-
-The new-syntax form `SET findings: "{{ flowContext.object.findings }}"`
-does **not** work — it goes through the same resolver and stringifies
-again. You must use legacy syntax with `name:` + `expression:`.
-
 ### Pattern: Event-Driven Action (Auto-Trigger)
 
 ```yaml
@@ -287,9 +258,70 @@ again. You must use legacy syntax with `name:` + `expression:`.
 
 ## Trigger Integration Patterns
 
-### Slash Menu (for inline text actions while typing)
+> ⚠️ **Swing v6+ deprecation:** the top-level `SLASH_MENU`,
+> `ONECLICK_MENU`, and `TEXT_MENU` configs below are deprecated. New
+> integrations should use the per-action `swing:` property
+> (`swing.inlineMenu` with `showIn`, `swing.objectAction`,
+> `swing.contextMenu`, `swing.onBlockDrop`). Full reference:
+> **`docs/documentation/docs/guides/configuration/swing-integration.md`**.
+
+### Per-action `swing:` integration (v6+, preferred)
 
 ```yaml
+- title: AI Summary
+  swing:
+    inlineMenu:                       # text selection / slash / block menu
+      enable: true
+      label: 'AI Summary'
+      icon: 'fa fa-robot'
+      showIn:
+        inlinetoolbar: true           # appears on text selection
+        slashmenu: true               # appears in slash menu
+        blockmenu: true               # appears in block (one-click) menu
+      isEnabled: "{{ ctx.activeDocument.getSelection().getNode().elementName == 'p' }}"
+    objectAction:                     # object three-dots menu
+      enable: true
+    contextMenu:                      # right-click context menu
+      enable: true
+  flow:
+    - step: HUB_COMPLETION
+      instruction: 'Summarize: {textContent}'
+    - step: REPLACE_TEXT
+      at: CURSOR
+```
+
+`showIn` is the v6+ replacement for the legacy menu configs:
+
+| `showIn.*` flag | Legacy equivalent (deprecated) |
+|---|---|
+| `inlinetoolbar: true` | top-level `TEXT_MENU` |
+| `slashmenu: true` | top-level `SLASH_MENU` |
+| `blockmenu: true` | top-level `ONECLICK_MENU` |
+
+### Per-action block-drop trigger (v6+)
+
+```yaml
+- title: Auto-translate Dropped Content
+  hidden: true
+  swing:
+    onBlockDrop:
+      enable: true
+      runWhen:
+        isCrossStory: true
+      when: 'options.sourceLanguage !== options.targetLanguage'
+  flow:
+    - step: DEEPL_TRANSLATE
+      instruction: '{{ flowContext._dropInfo.xmlContent | safe }}'
+      target_lang: '{{ flowContext._dropInfo.targetLanguage }}'
+    - step: REPLACE_XML
+      at: CURSOR_PARAGRAPH
+```
+
+### Legacy: top-level Slash Menu (deprecated v6+)
+
+```yaml
+# ⚠️  Deprecated in Swing v6+. Use swing.inlineMenu + showIn.slashmenu
+#     instead — see swing-integration.md.
 AI_KIT:
   SLASH_MENU:
     story:
@@ -300,9 +332,11 @@ AI_KIT:
           flowRef: 'ai.complete.text'   # references action `id`
 ```
 
-### One-Click Menu (for paragraph/block-level actions)
+### Legacy: top-level One-Click Menu (deprecated v6+)
 
 ```yaml
+# ⚠️  Deprecated in Swing v6+. Use swing.inlineMenu + showIn.blockmenu
+#     instead — see swing-integration.md.
 AI_KIT:
   ONECLICK_MENU:
     story:
@@ -313,26 +347,6 @@ AI_KIT:
           flowRef: 'rephrase.paragraph'
           forContentItem: text
           forElement: p               # only show on <p> elements
-```
-
-### Swing Native Integration (v1.1.0+)
-
-```yaml
-- title: AI Summary
-  swing:
-    inlineMenu:                       # appears in Swing's inline editor menu
-      title: 'AI Summary'
-      icon: 'fa fa-robot'
-    objectAction:                     # appears in object panel actions
-      title: 'Generate Summary'
-      icon: 'fa fa-file-text'
-    contextMenu:                      # appears in right-click context menu
-      title: 'AI Summary'
-      isEnabled: '{{ client.getObjectType() === "story" }}'
-  flow:
-    - step: HUB_COMPLETION
-      instruction: 'Summarize: {textContent}'
-    - step: SHOW_RESPONSE
 ```
 
 ## Reusable Blocks & Modules
@@ -418,4 +432,39 @@ actions:
         message: 'Please select text first.'
     - step: DEEPL_TRANSLATE
       # ...continues only if text is selected
+```
+
+## YAML Hierarchy Quick Reference
+
+```
+AI_KIT:
+  SERVICES:         # API endpoints (use HUB — never expose API keys!)
+    HUB: { endpoint }
+  BLOCKS?:          # Root-level reusable blocks (scope: global.*)
+    constants: {}
+    vars: {}
+    flows: {}
+    scripts: {}
+  TEMPLATES?: {}    # Named template flows
+  SLASH_MENU?: {}   # Slash command menu definitions
+  ONECLICK_MENU?: {} # One-click paragraph menu definitions
+  TEXT_MENU?: {}    # Text selection menu definitions
+  SECTIONS:         # Array of content sections
+    - section: Name
+      context: story|image|*
+      blocks?: {}   # Section-level blocks (scope: section.*)
+      imports?: []  # Module imports (scope: imports.alias.*)
+      actions:
+        - title: Action Name
+          id?: string         # For menu flowRef references
+          hidden?: boolean    # Hide from command palette
+          context?: string    # Override section context
+          shortcut?: string   # Keyboard shortcut
+          events?: []         # Event triggers
+          swing?: {}          # Native Swing integration
+          blocks?: {}         # Action-level blocks (scope: local.*)
+          flow:               # Array of steps
+            - step: STEP_NAME
+              # ...step properties
+          onError?: []        # Error handler flow
 ```

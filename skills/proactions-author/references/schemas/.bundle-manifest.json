@@ -2,7 +2,7 @@
   "source": "git@em-github.com:em-al-wi/proactions-schema.git",
   "ref": "main",
   "sha": "48c2cad62e44687e331fd737edaf6440e6303844",
-  "bundledAt": "2026-04-30T16:03:44Z",
+  "bundledAt": "2026-06-03T13:38:52Z",
   "skillVersion": "1.3.0-SNAPSHOT",
   "dryRun": false
 }
