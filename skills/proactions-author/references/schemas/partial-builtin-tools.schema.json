@@ -13,6 +13,7 @@
         "FeedbackTools",
         "HighlightTools",
         "HubMcp",
+        "StoryEditor",
         "ToolDiscovery",
         "UserInfoTools",
         "UserInteractionTools",
@@ -24,11 +25,15 @@
         "addMetricsFeedback",
         "addPureTextTags",
         "addTableFeedback",
+        "appendParagraph",
+        "applyProposedEdits",
+        "applyTextEdits",
         "askConfirmation",
         "askFreeformQuestion",
         "askMultipleChoice",
         "askSingleChoice",
         "callMcpTool",
+        "clearMarks",
         "clearPureTextTags",
         "getChannel",
         "getContainerChannel",
@@ -56,6 +61,7 @@
         "getDocumentSummaryInfo",
         "getDocumentUuid",
         "getDocumentWorkfolder",
+        "getField",
         "getMetadata",
         "getMetadataString",
         "getObjectType",
@@ -94,13 +100,22 @@
         "isReadonly",
         "isTextSelected",
         "listAvailableTools",
+        "markSegments",
         "markdownToHtml",
+        "proposeTextEdits",
+        "readCurrentParagraph",
+        "readSelection",
+        "readStory",
+        "readStoryBlocks",
+        "replaceCurrentParagraph",
         "replaceTextAtCursor",
         "replaceTextAtCursorParagraph",
         "replaceTextAtXpath",
         "replaceXmlAtCursor",
         "replaceXmlAtCursorParagraph",
         "replaceXmlAtXpath",
+        "searchAndReplaceText",
+        "setField",
         "showNotification",
         "updateProgress",
         "validateAndRepairXml",
@@ -123,6 +138,7 @@
             "DocumentInfoTools",
             "FeedbackTools",
             "HighlightTools",
+            "StoryEditor",
             "HubMcp",
             "ToolDiscovery",
             "UserInfoTools",
@@ -144,9 +160,129 @@
             "type": "string"
           },
           "description": "Named XPath mappings available as tool parameters (optional)"
+        },
+        "when": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "description": "Optional condition evaluated once when the request/session is built (template expression like '{{ client.isTextSelected() }}' or boolean). When falsy, the entry is neither advertised to the model nor executable."
+        },
+        "config": {
+          "type": "object",
+          "description": "Provider configuration, validated against the provider's declared config options (unknown keys warn but never fail). Values support template expressions resolved once when the request/session is built."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "StoryEditor"
+              }
+            },
+            "required": [
+              "class"
+            ]
+          },
+          "then": {
+            "properties": {
+              "config": {
+                "type": "object",
+                "description": "Configuration options for StoryEditor",
+                "properties": {
+                  "bodyXpath": {
+                    "type": "string",
+                    "description": "Content root read and written by searchAndReplaceText and the story-block tools",
+                    "default": "/doc/story"
+                  },
+                  "appendXpath": {
+                    "type": "string",
+                    "description": "XPath of the element appendParagraph inserts new paragraphs into",
+                    "default": "/doc/story/text"
+                  },
+                  "allowedElements": {
+                    "type": "array",
+                    "description": "XML elements allowed in searchAndReplaceText replacement content",
+                    "default": [
+                      "p",
+                      "h2",
+                      "h3",
+                      "ul",
+                      "li",
+                      "b",
+                      "i",
+                      "u"
+                    ]
+                  },
+                  "inlineElements": {
+                    "type": "array",
+                    "description": "Inline formatting elements allowed in appendParagraph text and visible/editable in story blocks",
+                    "default": [
+                      "b",
+                      "i",
+                      "u"
+                    ]
+                  },
+                  "blockElements": {
+                    "type": "array",
+                    "description": "Elements that form editable blocks; empty = automatic detection",
+                    "default": []
+                  },
+                  "ignoreElements": {
+                    "type": "array",
+                    "description": "Elements whose content is never shown or edited",
+                    "default": []
+                  },
+                  "insertElements": {
+                    "type": "array",
+                    "description": "Extra element names applyTextEdits may create as new blocks or retype to, beyond the types already used under the same parent",
+                    "default": []
+                  },
+                  "reviewEdits": {
+                    "type": "boolean",
+                    "description": "Every write by applyTextEdits/applyProposedEdits first shows the Flow Monitor checklist; the user decides what is applied",
+                    "default": false
+                  },
+                  "atomicEdits": {
+                    "type": "boolean",
+                    "description": "applyTextEdits applies all edits or none, so the agent can fix failures and resend the batch",
+                    "default": true
+                  },
+                  "allowedOps": {
+                    "type": "array",
+                    "description": "Edit operations applyTextEdits/proposeTextEdits accept; others fail with op_not_allowed",
+                    "default": [
+                      "replace",
+                      "rewrite",
+                      "comment",
+                      "insert_before",
+                      "insert_after",
+                      "delete",
+                      "split",
+                      "merge",
+                      "move_before",
+                      "move_after",
+                      "retype"
+                    ]
+                  },
+                  "fields": {
+                    "type": "object",
+                    "description": "Map of semantic field names to xpaths (e.g. headline: /doc/story/grouphead/headline/p). Generates the getField/setField tools with the field names as an enum; both tools are dropped when no fields are configured."
+                  },
+                  "markTag": {
+                    "type": "string",
+                    "description": "Tag name used by markSegments/clearMarks",
+                    "default": "mark"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "type": "object",
@@ -186,6 +322,13 @@
         "args": {
           "type": "object",
           "description": "Preset arguments to pass to the underlying tool (merged with AI-provided arguments)"
+        },
+        "when": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "description": "Optional condition evaluated once when the request/session is built (template expression like '{{ client.isTextSelected() }}' or boolean). When falsy, the alias is neither advertised to the model nor executable."
         }
       },
       "additionalProperties": false
@@ -233,6 +376,13 @@
             "type": "string"
           },
           "description": "Optional list of MCP tool names to expose (accepts <tool>, mcp__<server>__<tool>, mcp.<server>.<tool>, or <server>.<tool>)"
+        },
+        "when": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "description": "Optional condition evaluated once when the request/session is built (template expression like '{{ client.isTextSelected() }}' or boolean). When falsy, the MCP tools are neither advertised to the model nor executable."
         }
       },
       "additionalProperties": false
